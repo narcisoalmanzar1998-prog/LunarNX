@@ -43,6 +43,10 @@ void traceXboxResponse(const char* stage,
     // Metadata only: never persist raw URLs, headers, bodies, tokens or session IDs.
     cJSON* entry = cJSON_CreateObject();
     if (!entry) return;
+    cJSON_AddNumberToObject(entry, "traceVersion", 2);
+    char utc[80]{};
+    lunar::diagnosticTimestamp(utc, sizeof(utc));
+    cJSON_AddStringToObject(entry, "utc", utc);
     cJSON_AddNumberToObject(entry, "sequence", static_cast<double>(++sequence));
     cJSON_AddNumberToObject(entry, "monotonicMs", static_cast<double>(lunar::diagnosticMonotonicMs()));
     cJSON_AddStringToObject(entry, "stage", stage ? stage : "unknown");
@@ -54,7 +58,7 @@ void traceXboxResponse(const char* stage,
     if (root) {
         cJSON* state = cJSON_GetObjectItemCaseSensitive(root, "state");
         if (cJSON_IsString(state) && state->valuestring) {
-            static const char* known[] = {"WaitingForResources", "ReadyToConnect", "Provisioned", "Error", "Failed", "Pending", "Connecting", "Connected"};
+            static const char* known[] = {"WaitingForResources", "ReadyToConnect", "Provisioned", "Error", "Failed", "Pending", "Connecting", "Connected", "WaitingForServer", "WaitingForGame", "WaitingForConnect", "WaitingForAllocation", "Provisioning", "Initializing", "Starting", "StartingGame", "Preparing", "PreparingGame", "Ready", "Queued", "Waiting", "Allocating", "ConnectingToServer", "ServerReady", "GameReady", "PlayingAds", "ShowingAds", "WaitingForAds", "AdPlayback", "AdBreak", "Advertising"};
             bool recognized = false;
             for (const char* value : known) {
                 if (std::strcmp(state->valuestring, value) == 0) {
@@ -63,13 +67,41 @@ void traceXboxResponse(const char* stage,
                     break;
                 }
             }
-            if (!recognized) cJSON_AddStringToObject(entry, "state", "other");
+            if (!recognized) {
+                cJSON_AddStringToObject(entry, "state", "other");
+                const std::string state_text(state->valuestring);
+                cJSON_AddNumberToObject(entry, "unknownStateBytes", static_cast<double>(state_text.size()));
+                if (state_text.size() <= 64) {
+                    std::string lower = state_text;
+                    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
+                        return static_cast<char>(std::tolower(ch));
+                    });
+                    const char* category = lower.find("advert") != std::string::npos || lower.find("preroll") != std::string::npos || lower.find("adbreak") != std::string::npos || lower.find("adplay") != std::string::npos ? "advertising" :
+                        lower.find("wait") != std::string::npos || lower.find("queue") != std::string::npos ? "waiting" :
+                        lower.find("provision") != std::string::npos || lower.find("allocat") != std::string::npos ? "allocation" :
+                        lower.find("connect") != std::string::npos ? "connection" : "unknown";
+                    cJSON_AddStringToObject(entry, "stateCategory", category);
+                }
+            }
         }
         // Record presence of known advertisement-related fields, not their contents.
         cJSON* fields = cJSON_CreateArray();
         static const char* names[] = {"ad", "ads", "advertisement", "advertisements", "adBreak", "adState", "adSession", "adRequired", "adPlayback", "preroll", "preRoll", "adDuration", "adCount", "skipAd", "adUrl", "adToken"};
+        // Bound the walk; only emit fixed allowlisted field names, never values.
+        size_t remaining = 2048;
+        auto containsField = [&](auto&& self, const cJSON* node, const char* name, unsigned depth) -> bool {
+            if (!node || depth > 8 || remaining == 0) return false;
+            --remaining;
+            if (node->string && std::strcmp(node->string, name) == 0) return true;
+            for (const cJSON* child = node->child; child && remaining; child = child->next) {
+                if (self(self, child, name, depth + 1)) return true;
+            }
+            return false;
+        };
         for (const char* name : names) {
-            if (cJSON_GetObjectItem(root, name)) cJSON_AddItemToArray(fields, cJSON_CreateString(name));
+            remaining = 2048;
+            if (containsField(containsField, root, name, 0))
+                cJSON_AddItemToArray(fields, cJSON_CreateString(name));
         }
         cJSON_AddItemToObject(entry, "adFields", fields);
         cJSON_Delete(root);
