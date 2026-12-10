@@ -14,6 +14,7 @@
 #include <exception>
 #include <cstdio>
 #include <memory>
+#include <cJSON.h>
 
 #ifndef LUNARNX_VERSION
 #define LUNARNX_VERSION "unknown"
@@ -27,6 +28,125 @@ namespace lunar::app {
 using lunar::stream::videoRenderStageName;
 
 namespace {
+
+// Diagnostic-only: inspect known protocol metadata, not arbitrary payload values.
+void logSystemUiMetadata(const std::string& message, unsigned index) {
+    if (message.size() > 32768) return;
+    using JsonPtr = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
+    JsonPtr root(cJSON_Parse(message.c_str()), &cJSON_Delete);
+    if (!root) {
+        lunar::persistentEventLog("ad-ui", "v=3 seq=%u json=false", index);
+        return;
+    }
+    std::string summary;
+    unsigned budget = 384;
+    unsigned emitted = 0;
+    unsigned unknown = 0;
+    const auto add = [&](const std::string& part) {
+        if (emitted >= 64 || summary.size() + part.size() > 2400) return;
+        if (!summary.empty()) summary += ";";
+        summary += part;
+        ++emitted;
+    };
+    const auto inspect = [&](auto&& self, const cJSON* node, unsigned depth) -> void {
+        if (!node || !budget || depth > 8) return;
+        --budget;
+        const std::string key = node->string ? node->string : "";
+        static const char* knownKeys[] = {
+            "type","target","content","message","messageType","version","systemUi","systemUis",
+            "systemUiType","ui","uiType","dialog","dialogType","notification","notificationType",
+            "action","actions","actionType","button","buttons","buttonType","state","status","event",
+            "eventType","payload","data","properties","configuration","request","response","result",
+            "dialogId","systemUiId","id","cv","title","body","text","description","label","name",
+            "advertisement","advertisements","ad","ads","adBreak","adState","adPlayback",
+            "adRequired","adDuration","adCount","adIndex","adNumber","totalAds","currentAd",
+            "skipAd","canSkip","skippable","skipAllowed","isSkippable","skipOffset",
+            "duration","durationMs","durationSeconds","remaining","remainingTime",
+            "remainingSeconds","remainingMs","timeRemaining","timeRemainingMs","timeout",
+            "timeoutMs","countdown","countdownSeconds","elapsed","elapsedMs","progress",
+            "isVisible","visible","show","hide","dismiss","dismissible","isDismissible",
+            "enabled","disabled","isEnabled","isModal","modal","isBlocking","requiresResponse",
+            "timer","total","index","count","current","maximum","minimum","isLast","completed"
+        };
+        const char* safeKey = nullptr;
+        for (const char* k : knownKeys) {
+            if (key == k) { safeKey = k; break; }
+        }
+        if (node->string && !safeKey) ++unknown;
+        if (safeKey) {
+            std::string part(safeKey);
+            if (cJSON_IsBool(node)) {
+                part += cJSON_IsTrue(node) ? "=true" : "=false";
+            } else if (cJSON_IsNumber(node)) {
+                // Record numeric timing/count fields only, never arbitrary identifiers.
+                const bool timing = key == "duration" || key == "durationMs" || key == "durationSeconds" ||
+                    key == "adDuration" || key == "adCount" || key == "adIndex" || key == "adNumber" ||
+                    key == "totalAds" || key == "currentAd" || key == "remaining" || key == "remainingTime" ||
+                    key == "remainingSeconds" || key == "remainingMs" || key == "timeRemaining" ||
+                    key == "timeRemainingMs" || key == "timeout" || key == "timeoutMs" ||
+                    key == "countdown" || key == "countdownSeconds" || key == "elapsed" ||
+                    key == "elapsedMs" || key == "progress" || key == "skipOffset" ||
+                    key == "total" || key == "index" || key == "count" || key == "current";
+                const double value = node->valuedouble;
+                if (timing && value >= 0 && value <= 3600000) {
+                    char number[40]{};
+                    std::snprintf(number, sizeof(number), "=%.3f", value);
+                    part += number;
+                } else part += ":number";
+            } else if (cJSON_IsString(node) && node->valuestring) {
+                const std::string value(node->valuestring);
+                static const char* knownValues[] = {
+                    "Message","Handshake","HandshakeAck","Request","Response","Notification",
+                    "Event","Show","Hide","Open","Close","Update","Dismiss","Start","End",
+                    "Playing","Completed","Started","Stopped","Pending","Ready","Active","Inactive",
+                    "Advertisement","Advertising","Ad","Ads","AdBreak","AdPlayback","PreRoll",
+                    "Skip","SkipAd","Continue","Cancel","Accept","Decline","Confirm",
+                    "SystemUi","SystemUI","Dialog","Toast","Countdown","Timer",
+                    "/streaming/systemUi/configuration","/streaming/systemUi/show",
+                    "/streaming/systemUi/hide","/streaming/systemUi/update",
+                    "/streaming/systemUi/dismiss","/streaming/systemUi/request",
+                    "/streaming/systemUi/response","/streaming/systemUi/notification"
+                };
+                bool matched = false;
+                if (key == "type" || key == "target" || key == "messageType" || key == "systemUiType" ||
+                    key == "uiType" || key == "dialogType" || key == "notificationType" ||
+                    key == "action" || key == "actionType" || key == "buttonType" ||
+                    key == "state" || key == "status" || key == "event" || key == "eventType") {
+                    for (const char* v : knownValues) {
+                        if (value == v) { part += "="; part += v; matched = true; break; }
+                    }
+                    if (!matched && key == "target" && value.rfind("/streaming/systemUi/", 0) == 0) {
+                        part += "=systemUi/other";
+                        matched = true;
+                    }
+                }
+                if (!matched) part += ":string";
+                // Nested JSON in the message envelope; never print the string itself.
+                if ((key == "content" || key == "payload" || key == "data") &&
+                    value.size() <= 16384 && depth < 8 && !value.empty()) {
+                    const auto first = value.find_first_not_of(" \\t\\r\\n");
+                    if (first != std::string::npos && (value[first] == '{' || value[first] == '[')) {
+                        JsonPtr nested(cJSON_Parse(value.c_str()), &cJSON_Delete);
+                        if (nested) {
+                            add(part + ":json");
+                            self(self, nested.get(), depth + 1);
+                            return;
+                        }
+                    }
+                }
+            } else if (cJSON_IsArray(node)) part += ":array";
+            else if (cJSON_IsObject(node)) part += ":object";
+            else part += ":null";
+            add(part);
+        }
+        for (const cJSON* child = node->child; child && budget; child = child->next) {
+            self(self, child, depth + 1);
+        }
+    };
+    inspect(inspect, root.get(), 0);
+    lunar::persistentEventLog("ad-ui", "v=3 seq=%u json=true fields=%s unknown_keys=%u bounded=%s",
+        index, summary.c_str(), unknown, budget == 0 || emitted >= 64 ? "true" : "false");
+}
 
 constexpr std::chrono::milliseconds kIceStableWindow{800};
 constexpr std::chrono::milliseconds kIceGatherTimeout{5000};
@@ -923,7 +1043,8 @@ webrtc::PeerCallbacks XboxStreamSession::createPeerCallbacks() {
                 const unsigned index = diagnostic_count->fetch_add(1);
                 if (index < 256) {
                     const size_t inspected = std::min<size_t>(len, 32768);
-                    std::string lower(reinterpret_cast<const char*>(data), inspected);
+                    const std::string original(reinterpret_cast<const char*>(data), inspected);
+                    std::string lower = original;
                     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
                         return static_cast<char>(std::tolower(ch));
                     });
@@ -942,12 +1063,15 @@ webrtc::PeerCallbacks XboxStreamSession::createPeerCallbacks() {
                         has("gamestate") || has("gameready") ? "game-state" :
                         has("streamstate") ? "stream-state" : "other";
                     lunar::persistentEventLog("ad-debug",
-                        "v=2 seq=%u monotonic_ms=%llu channel=%s bytes=%zu category=%s truncated=%s",
+                        "v=3 seq=%u monotonic_ms=%llu channel=%s bytes=%zu category=%s truncated=%s",
                         index + 1, static_cast<unsigned long long>(lunar::diagnosticMonotonicMs()),
                         label == "message" ? "message" : "control", len, category,
                         len > inspected ? "true" : "false");
+                    if (len == inspected && (has("systemui") || ad_hint)) {
+                        logSystemUiMetadata(original, index + 1);
+                    }
                 } else if (index == 256) {
-                    lunar::persistentEventLog("ad-debug", "v=2 channel diagnostic limit reached");
+                    lunar::persistentEventLog("ad-debug", "v=3 channel diagnostic limit reached");
                 }
             }
             if (label == "message") {
