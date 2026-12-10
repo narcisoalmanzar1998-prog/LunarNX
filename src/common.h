@@ -23,18 +23,18 @@ namespace lunar {
 
 // Platform abstraction helpers
 #ifdef __SWITCH__
-inline const char* get_config_path() { return "sdmc:/switch/LunarNX/config.json"; }
-inline const char* get_token_path()  { return "sdmc:/switch/LunarNX/token.json"; }
-inline const char* get_log_path()    { return "sdmc:/switch/LunarNX/debug.log"; }
-inline const char* get_cloud_library_cache_path() { return "sdmc:/switch/LunarNX/xcloud_library_cache.json"; }
-inline const char* get_cover_cache_dir() { return "sdmc:/switch/LunarNX/cache/covers"; }
-inline const char* get_ps_credentials_path() { return "sdmc:/switch/LunarNX/ps_credentials.json"; }
-inline const char* get_psn_token_path() { return "sdmc:/switch/LunarNX/psn_token.json"; }
-inline const char* get_ps_console_cache_path() { return "sdmc:/switch/LunarNX/ps_console_cache.json"; }
-inline const char* get_ps_route_preferences_path() { return "sdmc:/switch/LunarNX/ps_route_preferences.json"; }
-inline const char* get_psn_callback_import_path() { return "sdmc:/switch/LunarNX/psn_callback.txt"; }
-inline const char* get_xbox_console_cache_path() { return "sdmc:/switch/LunarNX/xbox_console_cache.json"; }
-inline const char* get_xbox_ice_preferences_path() { return "sdmc:/switch/LunarNX/xbox_ice_preferences.json"; }
+inline const char* get_config_path() { return "sdmc:/switch/LunarNX-AdBlock/config.json"; }
+inline const char* get_token_path()  { return "sdmc:/switch/LunarNX-AdBlock/token.json"; }
+inline const char* get_log_path()    { return "sdmc:/switch/LunarNX-AdBlock/debug.log"; }
+inline const char* get_cloud_library_cache_path() { return "sdmc:/switch/LunarNX-AdBlock/xcloud_library_cache.json"; }
+inline const char* get_cover_cache_dir() { return "sdmc:/switch/LunarNX-AdBlock/cache/covers"; }
+inline const char* get_ps_credentials_path() { return "sdmc:/switch/LunarNX-AdBlock/ps_credentials.json"; }
+inline const char* get_psn_token_path() { return "sdmc:/switch/LunarNX-AdBlock/psn_token.json"; }
+inline const char* get_ps_console_cache_path() { return "sdmc:/switch/LunarNX-AdBlock/ps_console_cache.json"; }
+inline const char* get_ps_route_preferences_path() { return "sdmc:/switch/LunarNX-AdBlock/ps_route_preferences.json"; }
+inline const char* get_psn_callback_import_path() { return "sdmc:/switch/LunarNX-AdBlock/psn_callback.txt"; }
+inline const char* get_xbox_console_cache_path() { return "sdmc:/switch/LunarNX-AdBlock/xbox_console_cache.json"; }
+inline const char* get_xbox_ice_preferences_path() { return "sdmc:/switch/LunarNX-AdBlock/xbox_ice_preferences.json"; }
 #else
 inline const char* get_config_path() { return "./config.json"; }
 inline const char* get_token_path()  { return "./token.json"; }
