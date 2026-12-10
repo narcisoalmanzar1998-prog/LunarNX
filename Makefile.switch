@@ -34,7 +34,7 @@ LIBPEER_LIBDIRS = -L$(LIBPEER)/third_party/libsrtp/build_switch \
 endif
 
 NETWORK_DIAG ?= 0
-XBOX_RESPONSE_TRACE ?= 0
+XBOX_RESPONSE_TRACE ?= 1
 APP_DIAG ?= 0
 DROP_DIAG ?= 1
 LATENCY_DIAG ?= 0
@@ -45,7 +45,7 @@ CURL_VERIFY ?= 0
 CURL_VERBOSE ?= 0
 CURL_TIMEOUT_MS ?= 120000
 APP_VERSION ?= $(or $(strip $(shell sed -n '1p' "$(LUNARNX_ROOT)/version.txt" 2>/dev/null)),0.0.0)
-APP_TITLE ?= LunarNX
+APP_TITLE ?= LunarNX AdBlock Debug
 DEV_BRIDGE_UPLOAD_TOKEN ?=
 GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 EXTRA_DFLAGS ?=
