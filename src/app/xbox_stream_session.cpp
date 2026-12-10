@@ -35,9 +35,27 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
     using JsonPtr = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
     JsonPtr root(cJSON_Parse(message.c_str()), &cJSON_Delete);
     if (!root) {
-        lunar::persistentEventLog("ad-ui", "v=3 seq=%u json=false", index);
+        lunar::persistentEventLog("ad-ui", "v=4 seq=%u json=false", index);
         return;
     }
+    // Unknown JSON property names are useful for protocol discovery, but never
+    // log arbitrary values, dynamic IDs, URLs or raw payloads.
+    const auto safeProtocolName = [](const std::string& s) {
+        if (s.size() < 2 || s.size() > 40) return false;
+        bool has_lower = false;
+        for (unsigned char ch : s) {
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_')) return false;
+            if (ch >= 'a' && ch <= 'z') has_lower = true;
+        }
+        std::string lower = s;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        for (const char* term : {"token","secret","password","credential","cookie","authorization","bearer","apikey","accesskey","signature","certificate","gamertag","email","username","userhash","account","xuid"}) {
+            if (lower.find(term) != std::string::npos) return false;
+        }
+        return has_lower;
+    };
     std::string summary;
     unsigned budget = 384;
     unsigned emitted = 0;
@@ -72,7 +90,26 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
         for (const char* k : knownKeys) {
             if (key == k) { safeKey = k; break; }
         }
-        if (node->string && !safeKey) ++unknown;
+        if (node->string && !safeKey) {
+            ++unknown;
+            if (safeProtocolName(key)) {
+                const char* kind = cJSON_IsObject(node) ? "object" :
+                    cJSON_IsArray(node) ? "array" : cJSON_IsString(node) ? "string" :
+                    cJSON_IsNumber(node) ? "number" : cJSON_IsBool(node) ? "bool" : "null";
+                add("d" + std::to_string(depth) + "." + key + ":" + kind);
+            }
+            // Some protocol envelopes contain a second encoded JSON object.
+            // Inspect its schema only, not its string value.
+            if (cJSON_IsString(node) && node->valuestring && depth < 8 && safeProtocolName(key)) {
+                const std::string value(node->valuestring);
+                const auto first = value.find_first_not_of(" \t\r\n");
+                if (value.size() <= 16384 && first != std::string::npos &&
+                    (value[first] == '{' || value[first] == '[')) {
+                    JsonPtr nested(cJSON_Parse(value.c_str()), &cJSON_Delete);
+                    if (nested) self(self, nested.get(), depth + 1);
+                }
+            }
+        }
         if (safeKey) {
             std::string part(safeKey);
             if (cJSON_IsBool(node)) {
@@ -116,7 +153,8 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
                         if (value == v) { part += "="; part += v; matched = true; break; }
                     }
                     if (!matched && key == "target" && value.rfind("/streaming/systemUi/", 0) == 0) {
-                        part += "=systemUi/other";
+                        const std::string suffix = value.substr(std::string("/streaming/systemUi/").size());
+                        part += safeProtocolName(suffix) ? "=systemUi/" + suffix : "=systemUi/other";
                         matched = true;
                     }
                 }
@@ -144,7 +182,7 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
         }
     };
     inspect(inspect, root.get(), 0);
-    lunar::persistentEventLog("ad-ui", "v=3 seq=%u json=true fields=%s unknown_keys=%u bounded=%s",
+    lunar::persistentEventLog("ad-ui", "v=4 seq=%u json=true fields=%s unknown_keys=%u bounded=%s",
         index, summary.c_str(), unknown, budget == 0 || emitted >= 64 ? "true" : "false");
 }
 
@@ -1063,7 +1101,7 @@ webrtc::PeerCallbacks XboxStreamSession::createPeerCallbacks() {
                         has("gamestate") || has("gameready") ? "game-state" :
                         has("streamstate") ? "stream-state" : "other";
                     lunar::persistentEventLog("ad-debug",
-                        "v=3 seq=%u monotonic_ms=%llu channel=%s bytes=%zu category=%s truncated=%s",
+                        "v=4 seq=%u monotonic_ms=%llu channel=%s bytes=%zu category=%s truncated=%s",
                         index + 1, static_cast<unsigned long long>(lunar::diagnosticMonotonicMs()),
                         label == "message" ? "message" : "control", len, category,
                         len > inspected ? "true" : "false");
@@ -1071,7 +1109,7 @@ webrtc::PeerCallbacks XboxStreamSession::createPeerCallbacks() {
                         logSystemUiMetadata(original, index + 1);
                     }
                 } else if (index == 256) {
-                    lunar::persistentEventLog("ad-debug", "v=3 channel diagnostic limit reached");
+                    lunar::persistentEventLog("ad-debug", "v=4 channel diagnostic limit reached");
                 }
             }
             if (label == "message") {
