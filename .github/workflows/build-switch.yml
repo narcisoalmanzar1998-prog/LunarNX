@@ -3,7 +3,7 @@ name: Build Nintendo Switch application
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, feature/xcloud-adblock]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -106,7 +106,7 @@ jobs:
             version="$(GIT_COMMIT_SHA="$GITHUB_SHA" bash ./scripts/resolve_app_version.sh)"
           fi
 
-          artifact_name="LunarNX-${version}-${GITHUB_SHA}"
+          artifact_name="LunarNX-AdBlock-Debug-${version}-${GITHUB_SHA}"
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
           {
             echo "app_version=$version"
@@ -158,11 +158,11 @@ jobs:
         run: |
           artifact_dir="$RUNNER_TEMP/LunarNX"
           mkdir -p "$artifact_dir/licenses"
-          cp build/switch/LunarNX.nro "$artifact_dir/"
+          cp build/switch/LunarNX.nro "$artifact_dir/LunarNX-AdBlock-Debug.nro"
           cp LICENSE THIRD_PARTY_NOTICES.md "$artifact_dir/"
           cp LICENSES/AGPL-3.0.txt "$artifact_dir/licenses/"
           cd "$artifact_dir"
-          sha256sum LunarNX.nro > SHA256SUMS
+          sha256sum LunarNX-AdBlock-Debug.nro > SHA256SUMS
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
