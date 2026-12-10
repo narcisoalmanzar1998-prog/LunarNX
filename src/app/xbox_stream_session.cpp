@@ -35,7 +35,7 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
     using JsonPtr = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
     JsonPtr root(cJSON_Parse(message.c_str()), &cJSON_Delete);
     if (!root) {
-        lunar::persistentEventLog("ad-ui", "v=4 seq=%u json=false", index);
+        lunar::persistentEventLog("ad-ui", "v=5 seq=%u json=false", index);
         return;
     }
     // Unknown JSON property names are useful for protocol discovery, but never
@@ -84,7 +84,9 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
             "timeoutMs","countdown","countdownSeconds","elapsed","elapsedMs","progress",
             "isVisible","visible","show","hide","dismiss","dismissible","isDismissible",
             "enabled","disabled","isEnabled","isModal","modal","isBlocking","requiresResponse",
-            "timer","total","index","count","current","maximum","minimum","isLast","completed"
+            "timer","total","index","count","current","maximum","minimum","isLast","completed",
+            "TitleId","AdditionalProperties","cta_clicked","cta_url","NotificationType",
+            "SecondsLeft","TotalTimeStreamed","IsTimerActive"
         };
         const char* safeKey = nullptr;
         for (const char* k : knownKeys) {
@@ -123,7 +125,8 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
                     key == "timeRemainingMs" || key == "timeout" || key == "timeoutMs" ||
                     key == "countdown" || key == "countdownSeconds" || key == "elapsed" ||
                     key == "elapsedMs" || key == "progress" || key == "skipOffset" ||
-                    key == "total" || key == "index" || key == "count" || key == "current";
+                    key == "total" || key == "index" || key == "count" || key == "current" ||
+                    key == "SecondsLeft" || key == "TotalTimeStreamed" || key == "NotificationType";
                 const double value = node->valuedouble;
                 if (timing && value >= 0 && value <= 3600000) {
                     char number[40]{};
@@ -154,7 +157,38 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
                     }
                     if (!matched && key == "target" && value.rfind("/streaming/systemUi/", 0) == 0) {
                         const std::string suffix = value.substr(std::string("/streaming/systemUi/").size());
-                        part += safeProtocolName(suffix) ? "=systemUi/" + suffix : "=systemUi/other";
+                        // Expose only fixed protocol keywords from multi-segment routes.
+                        // Never log dynamic segments, identifiers, URLs or query parameters.
+                        std::string route = "systemUi";
+                        size_t pos = 0;
+                        unsigned segments = 0;
+                        while (pos < suffix.size() && segments++ < 8) {
+                            const auto end = suffix.find('/', pos);
+                            const std::string segment = suffix.substr(pos, end == std::string::npos ? end : end - pos);
+                            std::string lower = segment;
+                            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
+                                return static_cast<char>(std::tolower(ch));
+                            });
+                            static const char* allowed[] = {
+                                "notification","notifications","notify","shownotification","notificationchanged",
+                                "show","hide","update","dismiss","request","response","configuration","dialog","event","events",
+                                "telemetry","log","logevent","trackevent","report","interaction","action","actions",
+                                "advertisement","advertisements","advertising","ad","ads","adbreak","adplayback",
+                                "preroll","cta","timer","timers","time","session","stream","streaming",
+                                "sessiontimer","sessiontime","sessiontimeupdate","sessionlimit","streamtime",
+                                "timeleft","timewarning","usagelimit","usage","quota","limit","countdown",
+                                "launch","start","end","complete","completed","status","state","message"
+                            };
+                            const char* safe = nullptr;
+                            for (const char* item : allowed) {
+                                if (lower == item) { safe = item; break; }
+                            }
+                            route += "/";
+                            route += safe ? safe : "<redacted>";
+                            if (end == std::string::npos) break;
+                            pos = end + 1;
+                        }
+                        part += "=" + route;
                         matched = true;
                     }
                 }
@@ -172,7 +206,12 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
                         }
                     }
                 }
-            } else if (cJSON_IsArray(node)) part += ":array";
+            } else if (cJSON_IsArray(node)) {
+                part += ":array";
+                if (key == "cta_clicked") {
+                    part += ":count=" + std::to_string(cJSON_GetArraySize(node));
+                }
+            }
             else if (cJSON_IsObject(node)) part += ":object";
             else part += ":null";
             add(part);
@@ -182,7 +221,7 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
         }
     };
     inspect(inspect, root.get(), 0);
-    lunar::persistentEventLog("ad-ui", "v=4 seq=%u json=true fields=%s unknown_keys=%u bounded=%s",
+    lunar::persistentEventLog("ad-ui", "v=5 seq=%u json=true fields=%s unknown_keys=%u bounded=%s",
         index, summary.c_str(), unknown, budget == 0 || emitted >= 64 ? "true" : "false");
 }
 
@@ -1101,7 +1140,7 @@ webrtc::PeerCallbacks XboxStreamSession::createPeerCallbacks() {
                         has("gamestate") || has("gameready") ? "game-state" :
                         has("streamstate") ? "stream-state" : "other";
                     lunar::persistentEventLog("ad-debug",
-                        "v=4 seq=%u monotonic_ms=%llu channel=%s bytes=%zu category=%s truncated=%s",
+                        "v=5 seq=%u monotonic_ms=%llu channel=%s bytes=%zu category=%s truncated=%s",
                         index + 1, static_cast<unsigned long long>(lunar::diagnosticMonotonicMs()),
                         label == "message" ? "message" : "control", len, category,
                         len > inspected ? "true" : "false");
@@ -1109,7 +1148,7 @@ webrtc::PeerCallbacks XboxStreamSession::createPeerCallbacks() {
                         logSystemUiMetadata(original, index + 1);
                     }
                 } else if (index == 256) {
-                    lunar::persistentEventLog("ad-debug", "v=4 channel diagnostic limit reached");
+                    lunar::persistentEventLog("ad-debug", "v=5 channel diagnostic limit reached");
                 }
             }
             if (label == "message") {
