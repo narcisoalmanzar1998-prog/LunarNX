@@ -25,7 +25,7 @@ bool isHttpSuccess(int status_code) {
 #if LUNARNX_XBOX_RESPONSE_TRACE
 const char* xboxResponseTracePath() {
 #ifdef __SWITCH__
-    return "sdmc:/switch/LunarNX/xbox_responses.jsonl";
+    return "sdmc:/switch/LunarNX-AdBlock/xbox_responses.jsonl";
 #else
     return "/tmp/lunarnx_xbox_responses.jsonl";
 #endif
@@ -40,20 +40,40 @@ void traceXboxResponse(const char* stage,
     static uint64_t sequence = 0;
     std::lock_guard<std::mutex> lock(trace_mutex);
 
+    // Metadata only: never persist raw URLs, headers, bodies, tokens or session IDs.
     cJSON* entry = cJSON_CreateObject();
+    if (!entry) return;
     cJSON_AddNumberToObject(entry, "sequence", static_cast<double>(++sequence));
+    cJSON_AddNumberToObject(entry, "monotonicMs", static_cast<double>(lunar::diagnosticMonotonicMs()));
     cJSON_AddStringToObject(entry, "stage", stage ? stage : "unknown");
-    cJSON_AddStringToObject(entry, "url", url.c_str());
     cJSON_AddNumberToObject(entry, "status", response.status_code);
     cJSON_AddBoolToObject(entry, "networkError", response.network_error);
-    cJSON_AddStringToObject(entry, "error", response.error_message.c_str());
-    cJSON_AddStringToObject(entry, "body", response.body.c_str());
-
-    cJSON* headers = cJSON_CreateObject();
-    for (const auto& [name, value] : response.headers) {
-        cJSON_AddStringToObject(headers, name.c_str(), value.c_str());
+    cJSON_AddNumberToObject(entry, "bodyBytes", static_cast<double>(response.body.size()));
+    (void)url;
+    cJSON* root = cJSON_Parse(response.body.c_str());
+    if (root) {
+        cJSON* state = cJSON_GetObjectItemCaseSensitive(root, "state");
+        if (cJSON_IsString(state) && state->valuestring) {
+            static const char* known[] = {"WaitingForResources", "ReadyToConnect", "Provisioned", "Error", "Failed", "Pending", "Connecting", "Connected"};
+            bool recognized = false;
+            for (const char* value : known) {
+                if (std::strcmp(state->valuestring, value) == 0) {
+                    cJSON_AddStringToObject(entry, "state", value);
+                    recognized = true;
+                    break;
+                }
+            }
+            if (!recognized) cJSON_AddStringToObject(entry, "state", "other");
+        }
+        // Record presence of known advertisement-related fields, not their contents.
+        cJSON* fields = cJSON_CreateArray();
+        static const char* names[] = {"ad", "ads", "advertisement", "advertisements", "adBreak", "adState", "adSession", "adRequired", "adPlayback", "preroll", "preRoll", "adDuration", "adCount", "skipAd", "adUrl", "adToken"};
+        for (const char* name : names) {
+            if (cJSON_GetObjectItem(root, name)) cJSON_AddItemToArray(fields, cJSON_CreateString(name));
+        }
+        cJSON_AddItemToObject(entry, "adFields", fields);
+        cJSON_Delete(root);
     }
-    cJSON_AddItemToObject(entry, "headers", headers);
 
     char* json = cJSON_PrintUnformatted(entry);
     cJSON_Delete(entry);
@@ -1051,7 +1071,7 @@ std::vector<std::string> XboxApiClient::loadOfficialProductIds() const {
     const char* candidates[] = {
 #ifdef __SWITCH__
         "romfs:/xcloud_titles.json",
-        "sdmc:/switch/LunarNX/xcloud_titles.json",
+        "sdmc:/switch/LunarNX-AdBlock/xcloud_titles.json",
 #else
         "res/xcloud_titles.json",
         "xcloud_titles.json",
