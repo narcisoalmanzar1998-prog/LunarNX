@@ -13,6 +13,7 @@
 #include <cctype>
 #include <exception>
 #include <cstdio>
+#include <memory>
 
 #ifndef LUNARNX_VERSION
 #define LUNARNX_VERSION "unknown"
@@ -900,6 +901,8 @@ bool XboxStreamSession::reconnectWithFreshSession(
 }
 
 webrtc::PeerCallbacks XboxStreamSession::createPeerCallbacks() {
+    // Per-connection, bounded diagnostic; do not record arbitrary message contents.
+    auto diagnostic_count = std::make_shared<std::atomic<unsigned>>(0);
     return {
         [this](const uint8_t* data, size_t len, uint16_t sequence, uint64_t timestamp) {
             (void)sequence;
@@ -915,7 +918,38 @@ webrtc::PeerCallbacks XboxStreamSession::createPeerCallbacks() {
             perf_.recordAudioPacket();
             media_.decodeAudioPacket(data, len, sequence, timestamp);
         },
-        [this](const std::string& label, const uint8_t* data, size_t len) {
+        [this, diagnostic_count](const std::string& label, const uint8_t* data, size_t len) {
+            if ((label == "message" || label == "control") && data && len) {
+                const unsigned index = diagnostic_count->fetch_add(1);
+                if (index < 256) {
+                    const size_t inspected = std::min<size_t>(len, 32768);
+                    std::string lower(reinterpret_cast<const char*>(data), inspected);
+                    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
+                        return static_cast<char>(std::tolower(ch));
+                    });
+                    const auto has = [&lower](const char* term) { return lower.find(term) != std::string::npos; };
+                    const bool ad_hint = has("advertisement") || has("advertising") || has("preroll") ||
+                        has("adbreak") || has("adplayback") || has("adrequired") || has("adstate") ||
+                        has("adstarted") || has("adcompleted") || has("skipad") ||
+                        has("\"ads\"") || has("\"ad\"") || has("commercialbreak");
+                    const char* category = ad_hint ? "advertising-hint" :
+                        has("handshakeack") ? "handshake-ack" :
+                        has("authorization") ? "authorization" :
+                        has("systemui") ? "system-ui" :
+                        has("gamepad") ? "gamepad" :
+                        has("videokeyframe") ? "video-keyframe" :
+                        has("configuration") ? "configuration" :
+                        has("gamestate") || has("gameready") ? "game-state" :
+                        has("streamstate") ? "stream-state" : "other";
+                    lunar::persistentEventLog("ad-debug",
+                        "v=2 seq=%u monotonic_ms=%llu channel=%s bytes=%zu category=%s truncated=%s",
+                        index + 1, static_cast<unsigned long long>(lunar::diagnosticMonotonicMs()),
+                        label == "message" ? "message" : "control", len, category,
+                        len > inspected ? "true" : "false");
+                } else if (index == 256) {
+                    lunar::persistentEventLog("ad-debug", "v=2 channel diagnostic limit reached");
+                }
+            }
             if (label == "message") {
                 channels_.handleMessageChannelData(data, len);
             }
