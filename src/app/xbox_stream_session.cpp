@@ -124,7 +124,7 @@ void logSystemUiMetadata(const std::string& message, unsigned index) {
                 // Nested JSON in the message envelope; never print the string itself.
                 if ((key == "content" || key == "payload" || key == "data") &&
                     value.size() <= 16384 && depth < 8 && !value.empty()) {
-                    const auto first = value.find_first_not_of(" \\t\\r\\n");
+                    const auto first = value.find_first_not_of(" \t\r\n");
                     if (first != std::string::npos && (value[first] == '{' || value[first] == '[')) {
                         JsonPtr nested(cJSON_Parse(value.c_str()), &cJSON_Delete);
                         if (nested) {
